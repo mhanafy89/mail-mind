@@ -4,6 +4,13 @@ import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import "./style.css";
 
+type FolderNode = { name: string; path: string[]; message_count: number; children: FolderNode[] };
+type MessageSummary = { index: number; subject: string; sender_name: string | null; received: string | null; attachment_count: number | null };
+type BrowseResult = {
+  folders: FolderNode[];
+  selected: { folder_path: string[]; message_count: number; has_more: boolean; messages: MessageSummary[] };
+};
+
 function App() {
   const [service, setService] = React.useState("Starting local service…");
   const [apiConfig, setApiConfig] = React.useState<{ token: string; base_url: string } | null>(null);
@@ -13,6 +20,9 @@ function App() {
   const [inspecting, setInspecting] = React.useState(false);
   const [inspectionError, setInspectionError] = React.useState<string | null>(null);
   const [inspection, setInspection] = React.useState<{ format: string; size_bytes: number; folder_count: number; message_count: number } | null>(null);
+  const [browseResult, setBrowseResult] = React.useState<BrowseResult | null>(null);
+  const [browsing, setBrowsing] = React.useState(false);
+  const [browseError, setBrowseError] = React.useState<string | null>(null);
 
   async function choosePst() {
     setPickerError(null);
@@ -28,6 +38,8 @@ function App() {
           setPstPath(selected);
           setInspection(null);
           setInspectionError(null);
+          setBrowseResult(null);
+          setBrowseError(null);
         }
         else setPickerError("Choose a file with the .pst extension.");
       }
@@ -36,6 +48,36 @@ function App() {
     } finally {
       setChoosing(false);
     }
+  }
+
+  async function loadFolder(folderPath: string[] = []) {
+    if (!pstPath || !apiConfig) return;
+    setBrowsing(true);
+    setBrowseError(null);
+    try {
+      const response = await fetch(`${apiConfig.base_url}/v1/archives/browse`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${apiConfig.token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ path: pstPath, folder_path: folderPath, limit: 50 }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Could not browse this archive.");
+      setBrowseResult(body as BrowseResult);
+    } catch (error) {
+      setBrowseError(error instanceof Error ? error.message : "Could not browse this archive.");
+    } finally {
+      setBrowsing(false);
+    }
+  }
+
+  function renderFolder(folder: FolderNode): React.ReactNode {
+    const selected = browseResult?.selected.folder_path.join("\u0000") === folder.path.join("\u0000");
+    return <li key={folder.path.join("\u0000")}>
+      <button className={`folder-choice${selected ? " is-selected" : ""}`} onClick={() => void loadFolder(folder.path)} disabled={browsing}>
+        <span>{folder.name}</span><span>{folder.message_count}</span>
+      </button>
+      {folder.children.length > 0 && <ul>{folder.children.map(renderFolder)}</ul>}
+    </li>;
   }
 
   async function inspectPst() {
@@ -106,6 +148,25 @@ function App() {
         <strong>Archive inspection complete</strong>
         <span>{inspection.format} · {(inspection.size_bytes / (1024 * 1024)).toFixed(1)} MB</span>
         <span>{inspection.folder_count} folders · {inspection.message_count} messages</span>
+      </div>}
+      {inspection && <button className="browse-button" onClick={() => void loadFolder([])} disabled={browsing || !apiConfig}>
+        {browsing && !browseResult ? "Loading folders…" : "Browse folders"}
+      </button>}
+      {browseError && <p className="error" role="alert">{browseError}</p>}
+      {browseResult && <div className="browser-panel">
+        <h3>Folders</h3>
+        <ul className="folder-tree">{browseResult.folders.map(renderFolder)}</ul>
+        <div className="message-list">
+          <h3>Messages · {browseResult.selected.message_count} in this folder</h3>
+          {browseResult.selected.messages.length === 0 ? <p className="empty-folder">Choose a folder with messages to see its metadata.</p> : browseResult.selected.messages.map(message =>
+            <article className="message-summary" key={`${browseResult.selected.folder_path.join("/")}-${message.index}`}>
+              <strong>{message.subject}</strong>
+              <span>{message.sender_name || "Sender unavailable"}{message.received ? ` · ${message.received}` : ""}</span>
+              <small>{message.attachment_count === null ? "Attachment count unavailable" : `${message.attachment_count} attachment${message.attachment_count === 1 ? "" : "s"}`}</small>
+            </article>
+          )}
+          {browseResult.selected.has_more && <p className="inspection-note">Showing the first 50 messages in this folder.</p>}
+        </div>
       </div>}
       <div className="local-status"><i /> {service}</div>
     </section>

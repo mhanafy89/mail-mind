@@ -15,6 +15,11 @@ pst_parser = LibPffParser()
 class InspectArchiveRequest(BaseModel):
     path: str = Field(min_length=1, max_length=32768)
 
+class BrowseArchiveRequest(BaseModel):
+    path: str = Field(min_length=1, max_length=32768)
+    folder_path: list[str] = Field(default_factory=list, max_length=64)
+    limit: int = Field(default=50, ge=1, le=100)
+
 def authorize(authorization: str | None):
     if authorization != f"Bearer {TOKEN}":
         raise HTTPException(status_code=401, detail="Unauthorized")
@@ -43,3 +48,13 @@ def inspect_archive(payload: InspectArchiveRequest, authorization: str | None = 
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"parser": pst_parser.parser_id, "inspection": result}
+
+@app.post("/v1/archives/browse")
+def browse_archive(payload: BrowseArchiveRequest, authorization: str | None = Header(default=None)):
+    authorize(authorization)
+    try:
+        return pst_parser.browse(Path(payload.path), payload.folder_path, payload.limit)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

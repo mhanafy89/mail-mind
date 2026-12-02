@@ -67,6 +67,26 @@ def test_api_inspection_requires_token_and_returns_metadata_only(monkeypatch, tm
         "format": "PST", "size_bytes": archive.stat().st_size, "folder_count": 2, "message_count": 3
     }}
 
+def test_api_browse_requires_token_and_caps_requested_message_count(monkeypatch, tmp_path):
+    archive = tmp_path / "synthetic.pst"
+    archive.write_bytes(b"synthetic placeholder")
+    calls = {}
+    monkeypatch.setattr("mailmind.api.TOKEN", "test-secret")
+    monkeypatch.setattr("mailmind.api.pst_parser.browse", lambda path, folder_path, limit: calls.update(path=path, folder_path=folder_path, limit=limit) or {
+        "folders": [], "selected": {"folder_path": folder_path, "message_count": 0, "has_more": False, "messages": []}
+    })
+    client = TestClient(app)
+    payload = {"path": str(archive), "folder_path": ["Inbox"], "limit": 50}
+    assert client.post("/v1/archives/browse", json=payload).status_code == 401
+    payload["limit"] = 500
+    response = client.post("/v1/archives/browse", json=payload, headers={"Authorization": "Bearer test-secret"})
+    assert response.status_code == 422
+    payload["limit"] = 50
+    response = client.post("/v1/archives/browse", json=payload, headers={"Authorization": "Bearer test-secret"})
+    assert response.status_code == 200
+    assert calls["folder_path"] == ["Inbox"]
+    assert calls["limit"] == 50
+
 def test_libpff_adapter_opens_read_only_and_only_counts_items(monkeypatch, tmp_path):
     archive = tmp_path / "synthetic.pst"
     original = b"synthetic test content, not a real archive"
@@ -119,3 +139,31 @@ def test_libpff_inspects_generated_synthetic_pst_without_modifying_it():
     assert result["folder_count"] == 8  # includes the PST's built-in/system folders
     assert result["message_count"] == 3
     assert after == before
+
+@pytest.mark.skipif(not SYNTHETIC_PST.is_file(), reason="generate the valid synthetic PST fixture first")
+def test_libpff_browses_folder_and_metadata_only_without_modifying_it():
+    import hashlib
+
+    before = hashlib.sha256(SYNTHETIC_PST.read_bytes()).hexdigest()
+    result = LibPffParser().browse(
+        SYNTHETIC_PST,
+        ["Top of Personal Folders", "Inbox"],
+        limit=50,
+    )
+    after = hashlib.sha256(SYNTHETIC_PST.read_bytes()).hexdigest()
+
+    assert result["selected"]["message_count"] == 1
+    message = result["selected"]["messages"][0]
+    assert message["subject"] == "Synthetic welcome message"
+    assert message["sender_name"] == "Alice Example"
+    assert message["attachment_count"] == 0
+    assert not {"body", "body_text", "body_html", "attachments"} & message.keys()
+    assert after == before
+
+@pytest.mark.skipif(not SYNTHETIC_PST.is_file(), reason="generate the valid synthetic PST fixture first")
+def test_libpff_browses_unicode_subfolder():
+    result = LibPffParser().browse(
+        SYNTHETIC_PST,
+        ["Top of Personal Folders", "Inbox", "Unicode samples"],
+    )
+    assert result["selected"]["messages"][0]["subject"] == "Unicode test: café · Καλημέρα · 世界 · ☕"

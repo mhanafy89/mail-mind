@@ -55,9 +55,9 @@ class SyntheticJsonParser:
 class LibPffParser:
     """Read-only PST metadata inspection using libpff's pypff bindings.
 
-    This adapter deliberately returns archive-level counts only. It does not
-    extract message properties, bodies, or attachments and never writes to the
-    source archive.
+    Browser results contain folder structure and a bounded list of message
+    headers only. The adapter never reads message bodies or attachment bytes
+    and never writes to the source archive.
     """
 
     parser_id = "libpff-pypff"
@@ -92,6 +92,99 @@ class LibPffParser:
                 "folder_count": folders,
                 "message_count": messages,
             }
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("The selected file is not a readable PST or is malformed") from exc
+        finally:
+            try:
+                pst.close()
+            except Exception:
+                pass
+
+    def browse(self, path: Path, folder_path: list[str], limit: int = 50) -> dict:
+        path = Path(path)
+        if path.suffix.lower() != ".pst":
+            raise ValueError("Choose a file with the .pst extension")
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("The selected PST path must be an existing local file")
+        try:
+            import pypff
+        except ImportError as exc:
+            raise RuntimeError("PST inspection support is not installed for this platform") from exc
+
+        pst = pypff.file()
+        selected: dict | None = None
+        try:
+            pst.open(str(path), mode="r")
+            root = pst.get_root_folder()
+            if root is None:
+                raise ValueError("The PST archive has no readable root folder")
+
+            def build_node(folder, parent_path: list[str]) -> dict:
+                name = folder.get_name() or "Unnamed folder"
+                node_path = [*parent_path, str(name)]
+                total = folder.get_number_of_sub_messages()
+                if node_path == folder_path:
+                    nonlocal selected
+                    rows = []
+                    for index in range(min(total, limit)):
+                        try:
+                            message = folder.get_sub_message(index)
+                            received = message.get_delivery_time()
+                            rows.append({
+                                "index": index,
+                                "subject": message.get_subject() or "(no subject)",
+                                "sender_name": message.get_sender_name(),
+                                "received": received.isoformat(sep=" ", timespec="seconds") if received else None,
+                                "attachment_count": message.get_number_of_attachments(),
+                            })
+                        except Exception:
+                            # One damaged message should not hide its siblings.
+                            rows.append({
+                                "index": index,
+                                "subject": "Message metadata unavailable",
+                                "sender_name": None,
+                                "received": None,
+                                "attachment_count": None,
+                            })
+                    selected = {
+                        "folder_path": node_path,
+                        "message_count": total,
+                        "has_more": total > len(rows),
+                        "messages": rows,
+                    }
+
+                children = [
+                    build_node(folder.get_sub_folder(index), node_path)
+                    for index in range(folder.get_number_of_sub_folders())
+                ]
+                return {"name": str(name), "path": node_path, "message_count": total, "children": children}
+
+            tree = [
+                build_node(root.get_sub_folder(index), [])
+                for index in range(root.get_number_of_sub_folders())
+            ]
+            if not folder_path:
+                total = root.get_number_of_sub_messages()
+                rows = []
+                for index in range(min(total, limit)):
+                    try:
+                        message = root.get_sub_message(index)
+                        received = message.get_delivery_time()
+                        rows.append({
+                            "index": index,
+                            "subject": message.get_subject() or "(no subject)",
+                            "sender_name": message.get_sender_name(),
+                            "received": received.isoformat(sep=" ", timespec="seconds") if received else None,
+                            "attachment_count": message.get_number_of_attachments(),
+                        })
+                    except Exception:
+                        rows.append({"index": index, "subject": "Message metadata unavailable", "sender_name": None, "received": None, "attachment_count": None})
+                selected = {"folder_path": [], "message_count": total, "has_more": total > len(rows), "messages": rows}
+            if selected is None:
+                raise ValueError("The selected folder was not found in this PST")
+            return {"folders": tree, "selected": selected}
         except ValueError:
             raise
         except Exception as exc:
