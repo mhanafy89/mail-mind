@@ -39,7 +39,7 @@ jobs:
         run: npm install
       - name: Build Tauri installers
         working-directory: frontend
-        run: npm run tauri -- --config ../src-tauri/tauri.conf.json build --target x86_64-pc-windows-msvc
+        run: npm run tauri -- build --config ../src-tauri/tauri.conf.json --target x86_64-pc-windows-msvc
       - uses: actions/upload-artifact@v4
         with:
           name: mailmind-windows-x64
