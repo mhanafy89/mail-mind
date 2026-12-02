@@ -1,0 +1,47 @@
+name: Windows x64 build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --extra dev
+      - name: Test backend
+        working-directory: backend
+        run: uv run pytest
+      - name: Package local API executable
+        working-directory: backend
+        run: uv run pyinstaller --clean --onefile --name mailmind-api --collect-all uvicorn --collect-all fastapi --collect-all pydantic --collect-submodules mailmind --add-data "mailmind/schema.sql;mailmind" entrypoint.py
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm install
+      - name: Build Tauri installers
+        working-directory: frontend
+        run: npm run tauri -- --config ../src-tauri/tauri.conf.json build --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mailmind-windows-x64
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/**
+          if-no-files-found: error

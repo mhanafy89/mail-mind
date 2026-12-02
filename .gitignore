@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.db
+*.sqlite*
+.env
+*.pst
+*.ost
+*.eml
+*.msg
+*.exe
+*.msi
