@@ -12,6 +12,6 @@ Local-first Windows desktop foundation for PST ingestion research. Phase 1 provi
 
 ## Development
 
-Install Python 3.12, `uv`, Node.js, and Rust. Then install dependencies: run `uv sync --extra dev` in `backend/` and `npm install` in `frontend/`. From the repository root, launch the desktop app with `frontend/node_modules/.bin/tauri dev`; Tauri discovers `src-tauri/tauri.conf.json` from the repository root and launches the local Python service. Run backend tests from `backend/` with `uv run pytest`.
+Install Python 3.12, `uv`, Node.js, and Rust. Then install dependencies: run `uv sync --extra dev` in `backend/` and `npm install` in `frontend/`. From the repository root, launch the desktop app with `frontend/node_modules/.bin/tauri dev`; Tauri discovers `src-tauri/tauri.conf.json` from the repository root and runs frontend hooks in `frontend/`. The desktop host launches the local Python service. Run backend tests from `backend/` with `uv run pytest`.
 
 To build a Windows x64 installer, push the workflow to GitHub and run **Windows x64 build** from the Actions tab (or push to `main`/`master`). Download the `mailmind-windows-x64` artifact from the completed run. See `docs/architecture.md` for security boundaries and current limits. The synthetic parser accepts JSON fixtures, not PST files. Windows build and parser compatibility remain unverified until the workflow succeeds; PST parsing is not implemented.
