@@ -17,7 +17,10 @@ fn main() {
             let child = if cfg!(debug_assertions) {
                 let mut cmd = Command::new("uv");
                 cmd.args(["run", "python", "-m", "mailmind", "--host", "127.0.0.1", "--port", "8765", "--token", &token]);
-                cmd.current_dir("../backend")
+                let backend_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .parent().expect("src-tauri must be inside the repository")
+                    .join("backend");
+                cmd.current_dir(backend_dir)
                     .stdout(Stdio::null()).stderr(Stdio::null()).spawn()?
             } else {
                 Command::new(resource).args(["--host", "127.0.0.1", "--port", "8765", "--token", &token])
