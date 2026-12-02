@@ -1,0 +1,9 @@
+# Local API contract v1
+
+Base URL: `http://127.0.0.1:8765`. Protected routes require `Authorization: Bearer <per-launch token>` obtained from the Tauri `local_api_token` command. Never log tokens or bodies.
+
+`GET /health` returns `200 {"status":"ok","service":"mailmind-local"}` and exposes liveness only.
+
+`GET /v1/parser/demo` requires the bearer token and reports synthetic fixture parser ID, counts, paths, and message count. It does not read PST or write the database. Errors: `401` for absent/invalid token; `422` for invalid synthetic fixture. FastAPI docs are disabled.
+
+Future import endpoints should only use explicit user-selected local paths, validate regular files, read-only stream source, enforce size/time quotas, and return job IDs without message bodies by default.

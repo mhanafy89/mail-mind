@@ -1,0 +1,1 @@
+{"folders":["Inbox","Inbox/Unicode"],"messages":[{"source_key":"m-1","subject":"Synthetic greeting","sender":"demo@example.invalid","body_text":"Hello, MailMind! Καλημέρα 世界","body_html":"<p>Hello, MailMind!</p>","attachments":[{"filename":"notes.txt","mime_type":"text/plain","byte_size":12}]}]}
