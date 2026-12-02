@@ -1,6 +1,6 @@
 # MailMind — Phase 1 foundation
 
-Local-first Windows desktop foundation for PST ingestion research. Phase 1 provides a React/Tauri shell, loopback-only FastAPI service, SQLite schema, and synthetic parser demonstration. It is not a mail viewer or AI assistant.
+Local-first Windows desktop foundation for PST ingestion research. The app starts with a native picker to select a local PST path; selection does not read or import the archive yet. Phase 1 also provides a React/Tauri shell, loopback-only FastAPI service, SQLite schema, and synthetic parser demonstration. It is not a mail viewer or AI assistant.
 
 ## Layout
 

@@ -10,6 +10,7 @@ fn local_api_token(state: tauri::State<'_, ApiCredentials>) -> String { state.to
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![local_api_token])
         .setup(|app| {
             let token = uuid::Uuid::new_v4().to_string();

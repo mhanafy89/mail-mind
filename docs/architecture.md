@@ -1,6 +1,6 @@
 # MailMind Phase 1 architecture
 
-Phase 1 creates a desktop shell and integration seams. It does not import real PST data, render a mailbox, extract attachment bytes, or call Ollama.
+Phase 1 creates a desktop shell and integration seams. The UI can select and display a local `.pst` path with the native file picker; selection alone does not open or import the archive. It does not render a mailbox, extract attachment bytes, or call Ollama.
 
 ## Runtime
 
