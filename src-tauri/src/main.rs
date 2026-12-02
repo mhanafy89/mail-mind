@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use std::{process::{Child, Command, Stdio}, sync::Mutex};
+use tauri::Manager;
 
 struct Backend(Mutex<Option<Child>>);
 struct ApiCredentials { token: String }
