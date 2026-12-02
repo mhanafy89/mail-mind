@@ -50,3 +50,70 @@ class SyntheticJsonParser:
             return doc
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise ValueError("Invalid synthetic fixture") from exc
+
+
+class LibPffParser:
+    """Read-only PST metadata inspection using libpff's pypff bindings.
+
+    This adapter deliberately returns archive-level counts only. It does not
+    extract message properties, bodies, or attachments and never writes to the
+    source archive.
+    """
+
+    parser_id = "libpff-pypff"
+
+    def inspect(self, path: Path) -> dict:
+        path = Path(path)
+        if path.suffix.lower() != ".pst":
+            raise ValueError("Choose a file with the .pst extension")
+        try:
+            info = path.stat()
+        except OSError as exc:
+            raise ValueError("The selected PST file cannot be accessed") from exc
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("The selected PST path must be an existing local file")
+
+        try:
+            import pypff
+        except ImportError as exc:
+            raise RuntimeError("PST inspection support is not installed for this platform") from exc
+
+        pst = pypff.file()
+        try:
+            # pypff documents mode='r' as the default; pass it explicitly.
+            pst.open(str(path), mode="r")
+            root = pst.get_root_folder()
+            if root is None:
+                raise ValueError("The PST archive has no readable root folder")
+            folders, messages = self._count_tree(root)
+            return {
+                "format": "PST",
+                "size_bytes": info.st_size,
+                "folder_count": folders,
+                "message_count": messages,
+            }
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("The selected file is not a readable PST or is malformed") from exc
+        finally:
+            try:
+                pst.close()
+            except Exception:
+                pass
+
+    @classmethod
+    def _count_tree(cls, root) -> tuple[int, int]:
+        folders = 0
+        messages = 0
+        pending = [root]
+        while pending:
+            folder = pending.pop()
+            folders += 1
+            messages += folder.get_number_of_sub_messages()
+            pending.extend(
+                folder.get_sub_folder(index)
+                for index in range(folder.get_number_of_sub_folders())
+            )
+        # The root container is structural and is not shown as a user folder.
+        return max(0, folders - 1), messages

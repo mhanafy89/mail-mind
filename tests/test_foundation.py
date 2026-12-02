@@ -1,10 +1,12 @@
 import json
+import sys
+import types
 from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 from mailmind.api import app
 from mailmind.database import connect
-from mailmind.parser import SyntheticJsonParser
+from mailmind.parser import LibPffParser, SyntheticJsonParser
 
 ROOT = Path(__file__).parent
 
@@ -47,3 +49,59 @@ def test_api_requires_local_bearer_token(monkeypatch):
     result = client.get("/v1/parser/demo", headers={"Authorization": "Bearer test-secret"})
     assert result.status_code == 200
     assert result.json()["messages"] == 1
+
+def test_api_inspection_requires_token_and_returns_metadata_only(monkeypatch, tmp_path):
+    archive = tmp_path / "synthetic.pst"
+    archive.write_bytes(b"synthetic placeholder")
+    monkeypatch.setattr("mailmind.api.TOKEN", "test-secret")
+    monkeypatch.setattr("mailmind.api.pst_parser.inspect", lambda path: {
+        "format": "PST", "size_bytes": archive.stat().st_size, "folder_count": 2, "message_count": 3
+    })
+    client = TestClient(app)
+    assert client.post("/v1/archives/inspect", json={"path": str(archive)}).status_code == 401
+    result = client.post("/v1/archives/inspect", json={"path": str(archive)}, headers={"Authorization": "Bearer test-secret"})
+    assert result.status_code == 200
+    assert result.json() == {"parser": "libpff-pypff", "inspection": {
+        "format": "PST", "size_bytes": archive.stat().st_size, "folder_count": 2, "message_count": 3
+    }}
+
+def test_libpff_adapter_opens_read_only_and_only_counts_items(monkeypatch, tmp_path):
+    archive = tmp_path / "synthetic.pst"
+    original = b"synthetic test content, not a real archive"
+    archive.write_bytes(original)
+
+    class Folder:
+        def __init__(self, children=(), count=0):
+            self.children = children
+            self.count = count
+        def get_number_of_sub_messages(self): return self.count
+        def get_number_of_sub_folders(self): return len(self.children)
+        def get_sub_folder(self, index): return self.children[index]
+
+    root = Folder([Folder([Folder(count=1)], count=2)])
+    calls = {}
+    class PffFile:
+        def open(self, path, mode="ignored"):
+            calls.update(path=path, mode=mode)
+        def get_root_folder(self): return root
+        def close(self): calls["closed"] = True
+
+    monkeypatch.setitem(sys.modules, "pypff", types.SimpleNamespace(file=PffFile))
+    result = LibPffParser().inspect(archive)
+    assert calls == {"path": str(archive), "mode": "r", "closed": True}
+    assert result == {"format": "PST", "size_bytes": len(original), "folder_count": 2, "message_count": 3}
+    assert archive.read_bytes() == original
+
+def test_libpff_adapter_rejects_non_pst_path(tmp_path):
+    file = tmp_path / "synthetic.json"
+    file.write_text("{}", encoding="utf-8")
+    with pytest.raises(ValueError, match=".pst extension"):
+        LibPffParser().inspect(file)
+
+def test_libpff_rejects_malformed_synthetic_pst_without_modifying_it(tmp_path):
+    archive = tmp_path / "malformed-synthetic.pst"
+    original = b"MailMind synthetic invalid PST placeholder"
+    archive.write_bytes(original)
+    with pytest.raises(ValueError, match="not a readable PST"):
+        LibPffParser().inspect(archive)
+    assert archive.read_bytes() == original
