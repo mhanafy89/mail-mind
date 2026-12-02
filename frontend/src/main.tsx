@@ -6,7 +6,7 @@ import "./style.css";
 
 function App() {
   const [service, setService] = React.useState("Starting local service…");
-  const [apiToken, setApiToken] = React.useState<string | null>(null);
+  const [apiConfig, setApiConfig] = React.useState<{ token: string; base_url: string } | null>(null);
   const [pstPath, setPstPath] = React.useState<string | null>(null);
   const [pickerError, setPickerError] = React.useState<string | null>(null);
   const [choosing, setChoosing] = React.useState(false);
@@ -39,21 +39,26 @@ function App() {
   }
 
   async function inspectPst() {
-    if (!pstPath || !apiToken) return;
+    if (!pstPath || !apiConfig) return;
     setInspecting(true);
     setInspection(null);
     setInspectionError(null);
     try {
-      const response = await fetch("http://127.0.0.1:8765/v1/archives/inspect", {
+      const response = await fetch(`${apiConfig.base_url}/v1/archives/inspect`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
+        headers: { Authorization: `Bearer ${apiConfig.token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ path: pstPath }),
       });
       const body = await response.json();
       if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Archive inspection failed.");
       setInspection(body.inspection);
     } catch (error) {
-      setInspectionError(error instanceof Error ? error.message : "Could not inspect this archive.");
+      if (error instanceof TypeError) {
+        setService("Local service unavailable");
+        setInspectionError("Could not reach MailMind’s local service. Quit MailMind completely, restart it, and try again.");
+      } else {
+        setInspectionError(error instanceof Error ? error.message : "Could not inspect this archive.");
+      }
     } finally {
       setInspecting(false);
     }
@@ -61,11 +66,11 @@ function App() {
 
   React.useEffect(() => {
     let alive = true;
-    void invoke<string>("local_api_token").then(async token => {
-      if (alive) setApiToken(token);
+    void invoke<{ token: string; base_url: string }>("local_api_config").then(async config => {
+      if (alive) setApiConfig(config);
       for (let attempt = 0; attempt < 30 && alive; attempt++) {
         try {
-          const response = await fetch("http://127.0.0.1:8765/health", { headers: { Authorization: `Bearer ${token}` } });
+          const response = await fetch(`${config.base_url}/health`, { headers: { Authorization: `Bearer ${config.token}` } });
           if (response.ok) { if (alive) setService("Local service connected"); return; }
         } catch { /* service may still be starting */ }
         await new Promise(resolve => setTimeout(resolve, 250));
@@ -91,7 +96,7 @@ function App() {
         <code>{pstPath}</code>
       </div>}
       {pstPath && <>
-        <button className="inspect-button" onClick={() => void inspectPst()} disabled={inspecting || !apiToken || service !== "Local service connected"}>
+        <button className="inspect-button" onClick={() => void inspectPst()} disabled={inspecting || !apiConfig || service !== "Local service connected"}>
           {inspecting ? "Inspecting archive…" : "Inspect archive"}
         </button>
         <p className="inspection-note">Read-only check. This reports the PST format and item counts; it does not import messages or open attachments.</p>

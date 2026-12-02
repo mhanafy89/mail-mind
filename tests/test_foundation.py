@@ -9,6 +9,7 @@ from mailmind.database import connect
 from mailmind.parser import LibPffParser, SyntheticJsonParser
 
 ROOT = Path(__file__).parent
+SYNTHETIC_PST = ROOT / "fixtures" / "mailmind-synthetic.pst"
 
 def test_synthetic_parser_extracts_unicode_and_attachment_metadata():
     parsed = SyntheticJsonParser().messages(ROOT / "fixtures" / "synthetic-mailbox.json")
@@ -44,7 +45,8 @@ def test_message_source_key_is_unique_within_archive():
 def test_api_requires_local_bearer_token(monkeypatch):
     monkeypatch.setattr("mailmind.api.TOKEN", "test-secret")
     client = TestClient(app)
-    assert client.get("/health").status_code == 200
+    assert client.get("/health").status_code == 401
+    assert client.get("/health", headers={"Authorization": "Bearer test-secret"}).status_code == 200
     assert client.get("/v1/parser/demo").status_code == 401
     result = client.get("/v1/parser/demo", headers={"Authorization": "Bearer test-secret"})
     assert result.status_code == 200
@@ -105,3 +107,15 @@ def test_libpff_rejects_malformed_synthetic_pst_without_modifying_it(tmp_path):
     with pytest.raises(ValueError, match="not a readable PST"):
         LibPffParser().inspect(archive)
     assert archive.read_bytes() == original
+
+@pytest.mark.skipif(not SYNTHETIC_PST.is_file(), reason="generate the valid synthetic PST fixture first")
+def test_libpff_inspects_generated_synthetic_pst_without_modifying_it():
+    import hashlib
+
+    before = hashlib.sha256(SYNTHETIC_PST.read_bytes()).hexdigest()
+    result = LibPffParser().inspect(SYNTHETIC_PST)
+    after = hashlib.sha256(SYNTHETIC_PST.read_bytes()).hexdigest()
+    assert result["format"] == "PST"
+    assert result["folder_count"] == 8  # includes the PST's built-in/system folders
+    assert result["message_count"] == 3
+    assert after == before

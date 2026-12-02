@@ -1,0 +1,8 @@
+{
+  "name": "mailmind-pst-fixture-generator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs"
+  }
+}

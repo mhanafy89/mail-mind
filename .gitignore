@@ -14,3 +14,4 @@ __pycache__/
 *.msg
 *.exe
 *.msi
+/tools/pst-fixture-generator/pst-writer/

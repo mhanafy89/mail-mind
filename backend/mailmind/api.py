@@ -20,7 +20,8 @@ def authorize(authorization: str | None):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 @app.get("/health")
-def health():
+def health(authorization: str | None = Header(default=None)):
+    authorize(authorization)
     return {"status": "ok", "service": "mailmind-local"}
 
 @app.get("/v1/parser/demo")
