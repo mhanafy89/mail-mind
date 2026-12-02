@@ -35,8 +35,12 @@ jobs:
         run: |
           git clone https://github.com/johnmcmillan/pst-writer.git tools/pst-fixture-generator/pst-writer
           git -C tools/pst-fixture-generator/pst-writer checkout a6488b441d6b38e370552d53ee41baeef6b74a84
-          npm install --prefix tools/pst-fixture-generator/pst-writer
-          npm --prefix tools/pst-fixture-generator run generate
+      - name: Build pinned PST writer
+        working-directory: tools/pst-fixture-generator/pst-writer
+        run: npm ci
+      - name: Create synthetic PST fixture
+        working-directory: tools/pst-fixture-generator
+        run: npm run generate
       - name: Test backend
         working-directory: backend
         run: uv run pytest
