@@ -9,7 +9,13 @@ def main():
     args = cli.parse_args()
     import os
     os.environ["MAILMIND_LOCAL_TOKEN"] = args.token
-    uvicorn.run("mailmind.api:app", host=args.host, port=args.port, log_level="warning")
+    # Pass the imported ASGI object to Uvicorn instead of a module-name string.
+    # In a PyInstaller one-file build, Uvicorn's dynamic import by string can
+    # fail even when the API module was bundled. Importing directly makes this
+    # a normal dependency and logs the underlying import traceback if needed.
+    from mailmind.api import app
+
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 if __name__ == "__main__":
     main()
