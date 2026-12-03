@@ -10,10 +10,10 @@ type BrowseResult = {
   folders: FolderNode[];
   selected: { folder_path: string[]; message_count: number; has_more: boolean; messages: MessageSummary[] };
 };
+type LocalApiResponse = { status: number; body: string };
 
 function App() {
   const [service, setService] = React.useState("Starting local service…");
-  const [apiConfig, setApiConfig] = React.useState<{ token: string; base_url: string } | null>(null);
   const [pstPath, setPstPath] = React.useState<string | null>(null);
   const [pickerError, setPickerError] = React.useState<string | null>(null);
   const [choosing, setChoosing] = React.useState(false);
@@ -23,6 +23,15 @@ function App() {
   const [browseResult, setBrowseResult] = React.useState<BrowseResult | null>(null);
   const [browsing, setBrowsing] = React.useState(false);
   const [browseError, setBrowseError] = React.useState<string | null>(null);
+
+  async function localApiPost<T>(route: string, payload: unknown): Promise<T> {
+    const response = await invoke<LocalApiResponse>("local_api_post", { route, body: JSON.stringify(payload) });
+    const body = JSON.parse(response.body) as Record<string, unknown>;
+    if (response.status < 200 || response.status >= 300) {
+      throw new Error(typeof body.detail === "string" ? body.detail : `Local service returned HTTP ${response.status}.`);
+    }
+    return body as T;
+  }
 
   async function choosePst() {
     setPickerError(null);
@@ -51,18 +60,12 @@ function App() {
   }
 
   async function loadFolder(folderPath: string[] = []) {
-    if (!pstPath || !apiConfig) return;
+    if (!pstPath) return;
     setBrowsing(true);
     setBrowseError(null);
     try {
-      const response = await fetch(`${apiConfig.base_url}/v1/archives/browse`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiConfig.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ path: pstPath, folder_path: folderPath, limit: 50 }),
-      });
-      const body = await response.json();
-      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Could not browse this archive.");
-      setBrowseResult(body as BrowseResult);
+      const result = await localApiPost<BrowseResult>("/v1/archives/browse", { path: pstPath, folder_path: folderPath, limit: 50 });
+      setBrowseResult(result);
     } catch (error) {
       setBrowseError(error instanceof Error ? error.message : "Could not browse this archive.");
     } finally {
@@ -81,26 +84,15 @@ function App() {
   }
 
   async function inspectPst() {
-    if (!pstPath || !apiConfig) return;
+    if (!pstPath) return;
     setInspecting(true);
     setInspection(null);
     setInspectionError(null);
     try {
-      const response = await fetch(`${apiConfig.base_url}/v1/archives/inspect`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${apiConfig.token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ path: pstPath }),
-      });
-      const body = await response.json();
-      if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "Archive inspection failed.");
-      setInspection(body.inspection);
+      const result = await localApiPost<{ inspection: { format: string; size_bytes: number; folder_count: number; message_count: number } }>("/v1/archives/inspect", { path: pstPath });
+      setInspection(result.inspection);
     } catch (error) {
-      if (error instanceof TypeError) {
-        setService("Local service unavailable");
-        setInspectionError("Could not reach MailMind’s local service. Quit MailMind completely, restart it, and try again.");
-      } else {
-        setInspectionError(error instanceof Error ? error.message : "Could not inspect this archive.");
-      }
+      setInspectionError(error instanceof Error ? error.message : "Could not inspect this archive.");
     } finally {
       setInspecting(false);
     }
@@ -108,28 +100,31 @@ function App() {
 
   React.useEffect(() => {
     let alive = true;
-    void invoke<{ token: string; base_url: string }>("local_api_config").then(async config => {
-      if (alive) setApiConfig(config);
+    void (async () => {
+      let lastHealthError = "No health response received";
       let backendStatus: { process: string; log_path: string } | null = null;
       for (let attempt = 0; attempt < 120 && alive; attempt++) {
         try {
-          const response = await fetch(`${config.base_url}/health`, { headers: { Authorization: `Bearer ${config.token}` } });
-          if (response.ok) { if (alive) setService("Local service connected"); return; }
-        } catch { /* service may still be starting */ }
+          await invoke<void>("local_api_health");
+          if (alive) setService("Local service connected");
+          return;
+        } catch (error) {
+          lastHealthError = error instanceof Error ? error.message : String(error);
+        }
         if (attempt === 59 && alive) {
           try {
             backendStatus = await invoke<{ process: string; log_path: string }>("local_api_status");
-            setService(`Local service unavailable · backend ${backendStatus.process} · log: ${backendStatus.log_path}`);
+            setService(`Local service unavailable · ${backendStatus.process} · ${lastHealthError} · log: ${backendStatus.log_path}`);
           } catch {
-            setService("Local service is still starting");
+            setService(`Local service is still starting · ${lastHealthError}`);
           }
         }
         await new Promise(resolve => setTimeout(resolve, 250));
       }
       if (alive) setService(backendStatus
-        ? `Local service unavailable · backend ${backendStatus.process} · log: ${backendStatus.log_path}`
-        : "Local service did not become ready; restart MailMind and check its backend log");
-    }).catch(() => setService("Desktop bridge unavailable"));
+        ? `Local service unavailable · ${backendStatus.process} · ${lastHealthError} · log: ${backendStatus.log_path}`
+        : `Local service did not become ready · ${lastHealthError}`);
+    })().catch(error => setService(`Desktop bridge unavailable · ${error instanceof Error ? error.message : String(error)}`));
     return () => { alive = false; };
   }, []);
   return <main>
@@ -149,7 +144,7 @@ function App() {
         <code>{pstPath}</code>
       </div>}
       {pstPath && <>
-        <button className="inspect-button" onClick={() => void inspectPst()} disabled={inspecting || !apiConfig || service !== "Local service connected"}>
+        <button className="inspect-button" onClick={() => void inspectPst()} disabled={inspecting || service !== "Local service connected"}>
           {inspecting ? "Inspecting archive…" : "Inspect archive"}
         </button>
         <p className="inspection-note">Read-only check. This reports the PST format and item counts; it does not import messages or open attachments.</p>
@@ -160,7 +155,7 @@ function App() {
         <span>{inspection.format} · {(inspection.size_bytes / (1024 * 1024)).toFixed(1)} MB</span>
         <span>{inspection.folder_count} folders · {inspection.message_count} messages</span>
       </div>}
-      {inspection && <button className="browse-button" onClick={() => void loadFolder([])} disabled={browsing || !apiConfig}>
+      {inspection && <button className="browse-button" onClick={() => void loadFolder([])} disabled={browsing || service !== "Local service connected"}>
         {browsing && !browseResult ? "Loading folders…" : "Browse folders"}
       </button>}
       {browseError && <p className="error" role="alert">{browseError}</p>}

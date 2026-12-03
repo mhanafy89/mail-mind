@@ -15,7 +15,7 @@ def main():
     # a normal dependency and logs the underlying import traceback if needed.
     from mailmind.api import app
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=True)
 
 if __name__ == "__main__":
     main()
