@@ -110,14 +110,25 @@ function App() {
     let alive = true;
     void invoke<{ token: string; base_url: string }>("local_api_config").then(async config => {
       if (alive) setApiConfig(config);
-      for (let attempt = 0; attempt < 30 && alive; attempt++) {
+      let backendStatus: { process: string; log_path: string } | null = null;
+      for (let attempt = 0; attempt < 120 && alive; attempt++) {
         try {
           const response = await fetch(`${config.base_url}/health`, { headers: { Authorization: `Bearer ${config.token}` } });
           if (response.ok) { if (alive) setService("Local service connected"); return; }
         } catch { /* service may still be starting */ }
+        if (attempt === 59 && alive) {
+          try {
+            backendStatus = await invoke<{ process: string; log_path: string }>("local_api_status");
+            setService(`Local service unavailable · backend ${backendStatus.process} · log: ${backendStatus.log_path}`);
+          } catch {
+            setService("Local service is still starting");
+          }
+        }
         await new Promise(resolve => setTimeout(resolve, 250));
       }
-      if (alive) setService("Local service unavailable");
+      if (alive) setService(backendStatus
+        ? `Local service unavailable · backend ${backendStatus.process} · log: ${backendStatus.log_path}`
+        : "Local service did not become ready; restart MailMind and check its backend log");
     }).catch(() => setService("Desktop bridge unavailable"));
     return () => { alive = false; };
   }, []);
