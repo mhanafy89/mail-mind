@@ -3,6 +3,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 import json
+import logging
+
+logger = logging.getLogger(__name__)
+
+def _pff_failure(stage: str, path: Path, exc: Exception) -> ValueError:
+    logger.error("PST parser failed during %s (%s)", stage, type(exc).__name__)
+    detail = " ".join(str(exc).replace(str(path), "<selected PST>").split())[:240]
+    message = f"libpff could not {stage} the selected PST ({type(exc).__name__})"
+    if detail:
+        message += f": {detail}"
+    message += ". The file may be unsupported, damaged, inaccessible, or not a PST."
+    return ValueError(message)
 
 @dataclass(frozen=True)
 class Attachment:
@@ -79,9 +91,11 @@ class LibPffParser:
             raise RuntimeError("PST inspection support is not installed for this platform") from exc
 
         pst = pypff.file()
+        stage = "open"
         try:
             # pypff documents mode='r' as the default; pass it explicitly.
             pst.open(str(path), mode="r")
+            stage = "read folder metadata from"
             root = pst.get_root_folder()
             if root is None:
                 raise ValueError("The PST archive has no readable root folder")
@@ -95,7 +109,7 @@ class LibPffParser:
         except ValueError:
             raise
         except Exception as exc:
-            raise ValueError("The selected file is not a readable PST or is malformed") from exc
+            raise _pff_failure(stage, path, exc) from exc
         finally:
             try:
                 pst.close()
@@ -115,8 +129,10 @@ class LibPffParser:
 
         pst = pypff.file()
         selected: dict | None = None
+        stage = "open"
         try:
             pst.open(str(path), mode="r")
+            stage = "read folder metadata from"
             root = pst.get_root_folder()
             if root is None:
                 raise ValueError("The PST archive has no readable root folder")
@@ -188,7 +204,7 @@ class LibPffParser:
         except ValueError:
             raise
         except Exception as exc:
-            raise ValueError("The selected file is not a readable PST or is malformed") from exc
+            raise _pff_failure(stage, path, exc) from exc
         finally:
             try:
                 pst.close()
