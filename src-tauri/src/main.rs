@@ -66,7 +66,7 @@ fn local_api_post(
     if body.len() > 65_536 {
         return Err("Local API request body is too large".to_string());
     }
-    if route != "/v1/archives/inspect" && route != "/v1/archives/browse" && route != "/v1/imports" {
+    if route != "/v1/archives/inspect" && route != "/v1/archives/browse" && route != "/v1/imports" && route != "/v1/search" {
         return Err("Unsupported local API route".to_string());
     }
     request_local_api(&credentials, "POST", &route, &body)
@@ -77,10 +77,9 @@ fn local_api_get(
     credentials: tauri::State<'_, ApiCredentials>,
     route: String,
 ) -> Result<LocalApiResponse, String> {
-    let Some(job_id) = route.strip_prefix("/v1/imports/") else {
-        return Err("Unsupported local API route".to_string());
-    };
-    if job_id.len() != 36 || !job_id.chars().all(|character| character.is_ascii_hexdigit() || character == '-') {
+    let path_id = route.strip_prefix("/v1/imports/").or_else(|| route.strip_prefix("/v1/messages/"));
+    let Some(id) = path_id else { return Err("Unsupported local API route".to_string()); };
+    if id.len() != 36 || !id.chars().all(|character| character.is_ascii_hexdigit() || character == '-') {
         return Err("Unsupported local API route".to_string());
     }
     request_local_api(&credentials, "GET", &route, "")

@@ -23,4 +23,4 @@ CREATE TABLE IF NOT EXISTS attachments (
   sha256 TEXT, extracted_relative_path TEXT, is_embedded_message INTEGER NOT NULL DEFAULT 0,
   UNIQUE(message_id, source_key)
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(message_id UNINDEXED, subject, sender, body_text, content='');
+CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(message_id UNINDEXED, subject, sender, body_text);

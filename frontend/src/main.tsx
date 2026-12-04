@@ -17,6 +17,12 @@ type ImportJob = {
   imported_messages: number; partial_messages: number; imported_folders: number;
   attachment_count: number; already_imported: boolean; error: string | null;
 };
+type SearchResult = { id: string; subject: string; sender_name: string | null; received_at: string | null; folder_name: string | null; excerpt: string };
+type MessageDetail = {
+  id: string; subject: string; sender_name: string | null; sender_address: string | null;
+  sent_at: string | null; received_at: string | null; body_text: string | null; has_html_body: boolean;
+  folder_name: string | null; archive_name: string; attachments: { filename: string | null; mime_type: string | null; byte_size: number }[];
+};
 
 function App() {
   const [service, setService] = React.useState("Starting local service…");
@@ -32,6 +38,12 @@ function App() {
   const [importJob, setImportJob] = React.useState<ImportJob | null>(null);
   const [startingImport, setStartingImport] = React.useState(false);
   const [importError, setImportError] = React.useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [searchResults, setSearchResults] = React.useState<SearchResult[] | null>(null);
+  const [searching, setSearching] = React.useState(false);
+  const [searchError, setSearchError] = React.useState<string | null>(null);
+  const [openMessage, setOpenMessage] = React.useState<MessageDetail | null>(null);
+  const [loadingMessage, setLoadingMessage] = React.useState(false);
 
   async function localApiPost<T>(route: string, payload: unknown): Promise<T> {
     const response = await invoke<LocalApiResponse>("local_api_post", { route, body: JSON.stringify(payload) });
@@ -66,6 +78,35 @@ function App() {
       setImportError(error instanceof Error ? error.message : "Could not import this archive.");
     } finally {
       setStartingImport(false);
+    }
+  }
+
+  async function searchMessages(event: React.FormEvent) {
+    event.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearching(true);
+    setSearchError(null);
+    setOpenMessage(null);
+    try {
+      const result = await localApiPost<{ results: SearchResult[] }>("/v1/search", { query: searchQuery, limit: 50 });
+      setSearchResults(result.results);
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : "Could not search imported messages.");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function showMessage(messageId: string) {
+    setLoadingMessage(true);
+    setSearchError(null);
+    try {
+      const response = await invoke<LocalApiResponse>("local_api_get", { route: `/v1/messages/${messageId}` });
+      setOpenMessage(parseApiResponse<MessageDetail>(response));
+    } catch (error) {
+      setSearchError(error instanceof Error ? error.message : "Could not open this message.");
+    } finally {
+      setLoadingMessage(false);
     }
   }
 
@@ -228,6 +269,35 @@ function App() {
           {browseResult.selected.has_more && <p className="inspection-note">Showing the first 50 messages in this folder.</p>}
         </div>
       </div>}
+      <section className="search-panel" aria-label="Search imported messages">
+        <h3>Search imported messages</h3>
+        <p>Search message subjects, senders, and plain-text bodies stored on this device.</p>
+        <form className="search-form" onSubmit={event => void searchMessages(event)}>
+          <input aria-label="Search messages" value={searchQuery} onChange={event => setSearchQuery(event.target.value)} maxLength={200} placeholder="Search words or a phrase" />
+          <button className="browse-button" type="submit" disabled={searching || !searchQuery.trim() || service !== "Local service connected"}>{searching ? "Searching…" : "Search"}</button>
+        </form>
+        {searchResults && <div className="search-results" aria-live="polite">
+          <h4>{searchResults.length} result{searchResults.length === 1 ? "" : "s"}</h4>
+          {searchResults.length === 0 ? <p className="empty-folder">No matches in imported archives.</p> : searchResults.map(result =>
+            <button className="search-result" key={result.id} onClick={() => void showMessage(result.id)} disabled={loadingMessage}>
+              <strong>{result.subject}</strong>
+              <span>{result.sender_name || "Sender unavailable"}{result.received_at ? ` · ${result.received_at}` : ""}{result.folder_name ? ` · ${result.folder_name}` : ""}</span>
+              {result.excerpt && <small>{result.excerpt}</small>}
+            </button>
+          )}
+        </div>}
+        {loadingMessage && <p className="inspection-note">Opening message…</p>}
+        {openMessage && <article className="message-detail">
+          <h4>{openMessage.subject}</h4>
+          <p><strong>From:</strong> {openMessage.sender_name || "Sender unavailable"}{openMessage.sender_address ? ` <${openMessage.sender_address}>` : ""}</p>
+          <p><strong>Received:</strong> {openMessage.received_at || "Date unavailable"}</p>
+          {openMessage.sent_at && <p><strong>Sent:</strong> {openMessage.sent_at}</p>}
+          <p><strong>Folder:</strong> {openMessage.folder_name || "Folder unavailable"} · <strong>Archive:</strong> {openMessage.archive_name}</p>
+          <pre>{openMessage.body_text || (openMessage.has_html_body ? "This message has an HTML body. HTML display is not available in this read-only view." : "No readable message body.")}</pre>
+          {openMessage.attachments.length > 0 && <div className="attachment-metadata"><strong>Attachments · metadata only</strong>{openMessage.attachments.map((attachment, index) => <span key={`${attachment.filename}-${index}`}>{attachment.filename || "Unnamed attachment"} · {(attachment.byte_size / 1024).toFixed(1)} KB</span>)}</div>}
+        </article>}
+        {searchError && <p className="error" role="alert">{searchError}</p>}
+      </section>
       <div className="local-status"><i /> {service}</div>
     </section>
     <footer>Your archive stays on this device. MailMind reads the PST without modifying it; attachment contents are never opened or copied.</footer>
