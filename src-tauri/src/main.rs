@@ -66,10 +66,24 @@ fn local_api_post(
     if body.len() > 65_536 {
         return Err("Local API request body is too large".to_string());
     }
-    if route != "/v1/archives/inspect" && route != "/v1/archives/browse" {
+    if route != "/v1/archives/inspect" && route != "/v1/archives/browse" && route != "/v1/imports" {
         return Err("Unsupported local API route".to_string());
     }
     request_local_api(&credentials, "POST", &route, &body)
+}
+
+#[tauri::command]
+fn local_api_get(
+    credentials: tauri::State<'_, ApiCredentials>,
+    route: String,
+) -> Result<LocalApiResponse, String> {
+    let Some(job_id) = route.strip_prefix("/v1/imports/") else {
+        return Err("Unsupported local API route".to_string());
+    };
+    if job_id.len() != 36 || !job_id.chars().all(|character| character.is_ascii_hexdigit() || character == '-') {
+        return Err("Unsupported local API route".to_string());
+    }
+    request_local_api(&credentials, "GET", &route, "")
 }
 
 #[tauri::command]
@@ -96,7 +110,7 @@ fn local_api_status(state: tauri::State<'_, Backend>, credentials: tauri::State<
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![local_api_health, local_api_post, local_api_status])
+        .invoke_handler(tauri::generate_handler![local_api_health, local_api_post, local_api_get, local_api_status])
         .setup(|app| {
             let token = uuid::Uuid::new_v4().to_string();
             let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();

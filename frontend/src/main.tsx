@@ -11,6 +11,12 @@ type BrowseResult = {
   selected: { folder_path: string[]; message_count: number; has_more: boolean; messages: MessageSummary[] };
 };
 type LocalApiResponse = { status: number; body: string };
+type ImportJob = {
+  id: string; state: "queued" | "running" | "completed" | "failed"; stage: string;
+  progress_percent: number; processed_messages: number; total_messages: number;
+  imported_messages: number; partial_messages: number; imported_folders: number;
+  attachment_count: number; already_imported: boolean; error: string | null;
+};
 
 function App() {
   const [service, setService] = React.useState("Starting local service…");
@@ -23,14 +29,44 @@ function App() {
   const [browseResult, setBrowseResult] = React.useState<BrowseResult | null>(null);
   const [browsing, setBrowsing] = React.useState(false);
   const [browseError, setBrowseError] = React.useState<string | null>(null);
+  const [importJob, setImportJob] = React.useState<ImportJob | null>(null);
+  const [startingImport, setStartingImport] = React.useState(false);
+  const [importError, setImportError] = React.useState<string | null>(null);
 
   async function localApiPost<T>(route: string, payload: unknown): Promise<T> {
     const response = await invoke<LocalApiResponse>("local_api_post", { route, body: JSON.stringify(payload) });
+    return parseApiResponse<T>(response);
+  }
+
+  function parseApiResponse<T>(response: LocalApiResponse): T {
     const body = JSON.parse(response.body) as Record<string, unknown>;
     if (response.status < 200 || response.status >= 300) {
       throw new Error(typeof body.detail === "string" ? body.detail : `Local service returned HTTP ${response.status}.`);
     }
     return body as T;
+  }
+
+  async function importArchive() {
+    if (!pstPath) return;
+    setStartingImport(true);
+    setImportError(null);
+    setImportJob(null);
+    try {
+      const started = await localApiPost<ImportJob>("/v1/imports", { path: pstPath });
+      setImportJob(started);
+      let current = started;
+      while (current.state === "queued" || current.state === "running") {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        const response = await invoke<LocalApiResponse>("local_api_get", { route: `/v1/imports/${started.id}` });
+        current = parseApiResponse<ImportJob>(response);
+        setImportJob(current);
+      }
+      if (current.state === "failed") setImportError(current.error || "Import failed. The source archive was left unchanged.");
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "Could not import this archive.");
+    } finally {
+      setStartingImport(false);
+    }
   }
 
   async function choosePst() {
@@ -49,6 +85,8 @@ function App() {
           setInspectionError(null);
           setBrowseResult(null);
           setBrowseError(null);
+          setImportJob(null);
+          setImportError(null);
         }
         else setPickerError("Choose a file with the .pst extension.");
       }
@@ -134,7 +172,7 @@ function App() {
     <section className="archive-card">
       <div className="section-label">GET STARTED</div>
       <h2>Choose a PST file</h2>
-      <p>Select a PST archive on this device. Choosing a file only sets its path; MailMind will not modify or import it yet.</p>
+      <p>Select a PST archive on this device. MailMind reads it without modifying the source file.</p>
       <button className="choose-button" onClick={() => void choosePst()} disabled={choosing}>
         {choosing ? "Opening file picker…" : pstPath ? "Choose a different PST" : "Choose PST file"}
       </button>
@@ -158,6 +196,22 @@ function App() {
       {inspection && <button className="browse-button" onClick={() => void loadFolder([])} disabled={browsing || service !== "Local service connected"}>
         {browsing && !browseResult ? "Loading folders…" : "Browse folders"}
       </button>}
+      {inspection && <>
+        <button className="inspect-button" onClick={() => void importArchive()} disabled={startingImport || service !== "Local service connected"}>
+          {startingImport ? "Importing archive…" : "Import archive"}
+        </button>
+        <p className="inspection-note">Stores message text and metadata in a local database. Attachment contents are not opened or copied.</p>
+      </>}
+      {importJob && <div className="inspection-result" role="status" aria-live="polite">
+        <strong>{importJob.already_imported ? "Archive already imported" : importJob.state === "completed" ? "Import complete" : importJob.state === "failed" ? "Import failed" : "Importing archive"}</strong>
+        {(importJob.state === "queued" || importJob.state === "running") && <>
+          <progress max={100} value={importJob.progress_percent} />
+          <span>{importJob.stage} · {importJob.progress_percent}% · {importJob.processed_messages} of {importJob.total_messages} messages</span>
+        </>}
+        {importJob.state === "completed" && <span>{importJob.imported_folders} folders · {importJob.imported_messages} messages · {importJob.attachment_count} attachment records</span>}
+        {importJob.partial_messages > 0 && <span>{importJob.partial_messages} messages have some unavailable fields.</span>}
+      </div>}
+      {importError && <p className="error" role="alert">{importError}</p>}
       {browseError && <p className="error" role="alert">{browseError}</p>}
       {browseResult && <div className="browser-panel">
         <h3>Folders</h3>
@@ -176,7 +230,7 @@ function App() {
       </div>}
       <div className="local-status"><i /> {service}</div>
     </section>
-    <footer>Your archive stays on this device. Inspection reads the selected archive without modifying it; attachments are never opened.</footer>
+    <footer>Your archive stays on this device. MailMind reads the PST without modifying it; attachment contents are never opened or copied.</footer>
   </main>;
 }
 createRoot(document.getElementById("root")!).render(<React.StrictMode><App /></React.StrictMode>);

@@ -211,6 +211,121 @@ class LibPffParser:
             except Exception:
                 pass
 
+    def iter_import_records(self, path: Path):
+        """Yield folder and message records without extracting attachment bytes."""
+        path = Path(path)
+        if path.suffix.lower() != ".pst":
+            raise ValueError("Choose a file with the .pst extension")
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("The selected PST path must be an existing local file")
+        try:
+            import pypff
+        except ImportError as exc:
+            raise RuntimeError("PST inspection support is not installed for this platform") from exc
+
+        pst = pypff.file()
+        stage = "open"
+        try:
+            pst.open(str(path), mode="r")
+            stage = "read archive records from"
+            root = pst.get_root_folder()
+            if root is None:
+                raise ValueError("The PST archive has no readable root folder")
+
+            def walk(folder, parent_path: list[str]):
+                name_value = folder.get_name()
+                name = str(name_value) if name_value else "Unnamed folder"
+                current_path = [*parent_path, name]
+                try:
+                    source_key = str(folder.get_identifier())
+                except Exception:
+                    source_key = None
+                yield {
+                    "kind": "folder", "name": name, "path": current_path,
+                    "parent_path": parent_path, "source_key": source_key,
+                }
+                message_count = folder.get_number_of_sub_messages()
+                for index in range(message_count):
+                    partial = False
+                    message = folder.get_sub_message(index)
+                    try:
+                        identifier = message.get_identifier()
+                    except Exception:
+                        identifier = index
+                        partial = True
+
+                    def read_value(getter_name: str):
+                        nonlocal partial
+                        try:
+                            return getattr(message, getter_name)()
+                        except Exception:
+                            partial = True
+                            return None
+
+                    subject = _as_text(read_value("get_subject"))
+                    sender = _as_text(read_value("get_sender_name"))
+                    received = _as_iso_time(read_value("get_delivery_time"))
+                    sent = _as_iso_time(read_value("get_client_submit_time"))
+                    body_text = _as_text(read_value("get_plain_text_body"))
+                    body_html = _as_text(read_value("get_html_body"))
+                    attachments = []
+                    try:
+                        attachment_count = message.get_number_of_attachments()
+                    except Exception:
+                        attachment_count = 0
+                        partial = True
+                    for attachment_index in range(attachment_count):
+                        try:
+                            attachment = message.get_attachment(attachment_index)
+                            try:
+                                filename = attachment.get_long_filename()
+                            except Exception:
+                                filename = None
+                                partial = True
+                            try:
+                                byte_size = int(attachment.get_size())
+                            except Exception:
+                                byte_size = 0
+                                partial = True
+                            try:
+                                attachment_identifier = str(attachment.get_identifier())
+                            except Exception:
+                                attachment_identifier = str(attachment_index)
+                            attachments.append({
+                                "source_key": attachment_identifier,
+                                "filename": _as_text(filename),
+                                "byte_size": max(0, byte_size),
+                                "mime_type": None,
+                            })
+                        except Exception:
+                            # Keep importing the message, but do not read bytes.
+                            partial = True
+
+                    yield {
+                        "kind": "message", "path": current_path,
+                        "source_key": f"{json.dumps(current_path, ensure_ascii=True, separators=(',', ':'))}:{identifier}:{index}",
+                        "subject": subject, "sender_name": sender,
+                        "sent_at": sent, "received_at": received,
+                        "body_text": body_text, "body_html": body_html,
+                        "attachments": attachments,
+                        "import_status": "partial" if partial else "complete",
+                    }
+
+                for index in range(folder.get_number_of_sub_folders()):
+                    yield from walk(folder.get_sub_folder(index), current_path)
+
+            for index in range(root.get_number_of_sub_folders()):
+                yield from walk(root.get_sub_folder(index), [])
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise _pff_failure(stage, path, exc) from exc
+        finally:
+            try:
+                pst.close()
+            except Exception:
+                pass
+
     @classmethod
     def _count_tree(cls, root) -> tuple[int, int]:
         folders = 0
@@ -226,3 +341,15 @@ class LibPffParser:
             )
         # The root container is structural and is not shown as a user folder.
         return max(0, folders - 1), messages
+
+
+def _as_text(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def _as_iso_time(value) -> str | None:
+    return value.isoformat(sep=" ", timespec="seconds") if value is not None else None
