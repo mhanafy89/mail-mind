@@ -124,7 +124,7 @@ def test_libpff_rejects_malformed_synthetic_pst_without_modifying_it(tmp_path):
     archive = tmp_path / "malformed-synthetic.pst"
     original = b"MailMind synthetic invalid PST placeholder"
     archive.write_bytes(original)
-    with pytest.raises(ValueError, match="not a readable PST"):
+    with pytest.raises(ValueError, match="libpff could not open the selected PST"):
         LibPffParser().inspect(archive)
     assert archive.read_bytes() == original
 
